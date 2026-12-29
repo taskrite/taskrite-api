@@ -8,12 +8,15 @@ namespace TaskRite.Api.Infrastructure.Messaging;
 /// <summary>Sends one email over SMTP and tells a certain refusal, which is safe to retry, from an unknown outcome.</summary>
 internal static class SmtpDelivery
 {
+    // The deadline has to pass first: it tells a timeout from a refusal when the client gives up.
+    private static readonly TimeSpan ClientTimeoutMargin = TimeSpan.FromSeconds(1);
+
     public static async Task SendAsync(SmtpClient smtp, MailMessage mail, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
         // SmtpClient waits for the answer to the message without looking at the token; only its own timeout ends that wait.
-        smtp.Timeout = (int)timeout.TotalMilliseconds;
+        smtp.Timeout = (int)(timeout + ClientTimeoutMargin).TotalMilliseconds;
         try
         {
             await smtp.SendMailAsync(mail, deadline.Token);
