@@ -1,0 +1,123 @@
+name: Backend Quality
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  quality:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - name: Verify selected SDK matches global.json
+        shell: pwsh
+        run: |
+          $expectedSdk = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+          $actualSdk = dotnet --version
+          if ($LASTEXITCODE -ne 0 -or $actualSdk.Trim() -ne $expectedSdk) { throw "SDK mismatch" }
+
+      - name: Restore
+        run: dotnet restore TaskRite.Api.sln
+
+      - name: Build Release solution
+        run: dotnet build TaskRite.Api.sln --configuration Release --no-restore --verbosity minimal -p:UseAppHost=false
+
+      - name: Tests
+        run: dotnet test Tests/TaskRite.Api.Tests/TaskRite.Api.Tests.csproj --configuration Release --no-build --no-restore --verbosity minimal -p:UseAppHost=false -- RunConfiguration.TreatNoTestsAsError=true
+
+      - name: Required migrator offline contracts
+        run: |
+          dotnet restore Tests/TaskRite.DatabaseMigrator.Tests/TaskRite.DatabaseMigrator.Tests.csproj
+          dotnet test Tests/TaskRite.DatabaseMigrator.Tests/TaskRite.DatabaseMigrator.Tests.csproj --configuration Release --no-restore --filter "FullyQualifiedName~MigrationCatalogOfflineTests" --logger "trx;LogFileName=migrator-offline.trx" -- RunConfiguration.TreatNoTestsAsError=true
+
+  database-tests:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: SqlServer
+            image: mcr.microsoft.com/mssql/server:2022-latest
+            port: 1433
+            server: Server=127.0.0.1;User ID=sa;Password=Test-Only-1;Encrypt=True;TrustServerCertificate=True
+          - provider: PostgreSql
+            image: postgres:18-alpine
+            port: 5432
+            server: Host=127.0.0.1;Username=postgres;Password=Test-Only-1
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Test-Only-1
+          POSTGRES_PASSWORD: Test-Only-1
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: dotnet build Tests/TaskRite.Api.DatabaseTests/TaskRite.Api.DatabaseTests.csproj --configuration Release
+
+      - name: Wait for the database
+        run: timeout 120 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/${{ matrix.port }}) 2>/dev/null; do sleep 2; done; sleep 20'
+
+      - name: Test
+        env:
+          TASKRITE_TEST_PROVIDER: ${{ matrix.provider }}
+          TASKRITE_TEST_SERVER: ${{ matrix.server }}
+        run: dotnet test Tests/TaskRite.Api.DatabaseTests/TaskRite.Api.DatabaseTests.csproj --configuration Release --no-build -- RunConfiguration.TreatNoTestsAsError=true
+
+  sql-tests:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        schema: ["", "--canonical"]
+        tests: ["run.py --migrator-only", "run-group.py 1 4", "run-group.py 2 4", "run-group.py 3 4", "run-group.py 4 4"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          global-json-file: global.json
+
+      - name: Prepare Python and the images
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install cryptography
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+          for image in python:3.12-alpine mcr.microsoft.com/dotnet/aspnet:10.0 mcr.microsoft.com/mssql/server:2025-latest rabbitmq:3.13.7-alpine; do docker pull -q "$image"; done
+
+      - name: Build
+        run: bash test-infrastructure/security-ci/build.sh
+
+      - name: Test
+        run: python3 test-infrastructure/security-ci/${{ matrix.tests }} ${{ matrix.schema }}

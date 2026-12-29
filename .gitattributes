@@ -1,0 +1,7 @@
+# The migrator checks the bytes of its SQL files, so no checkout may change them.
+.gitattributes text eol=lf
+*.sql -text
+
+# Read inside Linux containers.
+*.sh text eol=lf
+*.conf text eol=lf

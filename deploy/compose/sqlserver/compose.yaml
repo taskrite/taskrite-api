@@ -1,0 +1,42 @@
+# The database services of ../../../compose.yaml with SQL Server.
+# Starting it accepts the SQL Server license terms: https://go.microsoft.com/fwlink/?linkid=857698
+services:
+  database:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: ${TASKRITE_SQL_EDITION:-Express}
+    entrypoint: ["/bin/bash", "-c", 'export MSSQL_SA_PASSWORD="$$(cat /secrets/database-admin)" && exec /opt/mssql/bin/sqlservr']
+    volumes:
+      - sql-data:/var/opt/mssql
+      - ./deploy/compose/sqlserver/sql.sh:/setup/sql.sh:ro
+      - secrets:/secrets:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'SQLCMDPASSWORD="$$(cat /secrets/database-admin)" /opt/mssql-tools18/bin/sqlcmd -C -b -S 127.0.0.1 -U sa -Q "SELECT 1"']
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+
+  prepare-database:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    entrypoint:
+      - /bin/bash
+      - -c
+      - >-
+        SQLCMDPASSWORD="$$(cat /secrets/database-admin)" API_PASSWORD="$$(cat /secrets/database-api)"
+        exec /opt/mssql-tools18/bin/sqlcmd -C -b -S database -U sa -d TaskRite -i /setup/prepare-database.sql
+    environment:
+      PLAN_LIMITS: "${TASKRITE_PLAN_LIMITS:-off}"
+    volumes:
+      - ./deploy/compose/sqlserver/prepare-database.sql:/setup/prepare-database.sql:ro
+      - secrets:/secrets:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully

@@ -1,0 +1,179 @@
+stages:
+  - build
+  - test
+  - integration
+  - package
+
+variables:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  NUGET_XMLDOC_MODE: "skip"
+  TASKRITE_INTEGRATION_DB_NAME: "TaskRite_Integration_Test"
+
+default:
+  image: mcr.microsoft.com/dotnet/sdk:10.0.403-noble
+  before_script:
+    - dotnet --info
+    - test "$(dotnet --version)" = "$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9.]*\)".*/\1/p' global.json)"
+
+backend_build:
+  stage: build
+  script:
+    - dotnet restore TaskRite.Api.sln
+    - dotnet build TaskRite.Api.sln --configuration Release --no-restore --verbosity minimal -p:UseAppHost=false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+backend_format_check:
+  stage: build
+  script:
+    # Only C# files changed in the merge request are checked, so existing code is formatted gradually.
+    - git fetch --depth=200 origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - CHANGED=$(git diff --name-only --diff-filter=ACMR "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME...HEAD" -- '*.cs' | grep -v '^database/' || true)
+    - if [ -z "$CHANGED" ]; then echo "No C# changes."; exit 0; fi
+    - dotnet restore TaskRite.Api.sln
+    - dotnet format whitespace TaskRite.Api.sln --no-restore --verify-no-changes --include $CHANGED
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+backend_unit_tests:
+  stage: test
+  needs:
+    - backend_build
+  script:
+    - dotnet restore Tests/TaskRite.Api.Tests/TaskRite.Api.Tests.csproj
+    - dotnet test Tests/TaskRite.Api.Tests/TaskRite.Api.Tests.csproj --configuration Release --no-restore --verbosity minimal -p:UseAppHost=false --logger "trx;LogFileName=unit-tests.trx" -- RunConfiguration.TreatNoTestsAsError=true
+  artifacts:
+    when: always
+    paths:
+      - Tests/TaskRite.Api.Tests/TestResults/*.trx
+    expire_in: 14 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+secret_hygiene:
+  stage: test
+  needs:
+    - backend_build
+  script:
+    - |
+      set -eu
+      forbidden="$(git ls-files | grep -Ei '(^|/)(\.env($|\.)|appsettings\.Production\.json$|secrets[^/]*$|credentials[^/]*$)|\.(pfx|pem|p12|bak|backup)$|(^|/)(id_rsa|id_ed25519)$' | grep -Evi '(^|/)(\.env\.example)$' || true)"
+      if [ -n "$forbidden" ]; then
+        printf '%s\n' "Forbidden tracked secret/runtime file names:" "$forbidden"
+        exit 1
+      fi
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+secret_scan_gitleaks:
+  stage: test
+  image:
+    name: ghcr.io/gitleaks/gitleaks:v8.24.2
+    entrypoint: [""]
+  before_script: []
+  script:
+    - gitleaks detect --source . --redact --no-banner --exit-code 1 --report-format json --report-path gitleaks-report-redacted.json
+  artifacts:
+    when: always
+    paths:
+      - gitleaks-report-redacted.json
+    expire_in: 14 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+# Required gate of its own: a failure here blocks the release.
+backend_migrator_offline:
+  stage: test
+  needs: [backend_build]
+  script:
+    - dotnet restore Tests/TaskRite.DatabaseMigrator.Tests/TaskRite.DatabaseMigrator.Tests.csproj
+    - dotnet test Tests/TaskRite.DatabaseMigrator.Tests/TaskRite.DatabaseMigrator.Tests.csproj --configuration Release --no-restore --filter "FullyQualifiedName~MigrationCatalogOfflineTests" --logger "trx;LogFileName=migrator-offline.trx" -- RunConfiguration.TreatNoTestsAsError=true
+  artifacts:
+    when: always
+    paths: [Tests/TaskRite.DatabaseMigrator.Tests/TestResults/]
+    expire_in: 14 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+# Dedicated Linux shell host with a LOCAL daemon. No service SQL, TCP daemon,
+# privileged DinD, production connection, inherited SA secret, or unsigned grant.
+backend_integration_tests:
+  stage: integration
+  tags: [taskrite-isolated-docker]
+  resource_group: taskrite-isolated-docker
+  needs: [backend_unit_tests, secret_hygiene, secret_scan_gitleaks]
+  timeout: 60 minutes
+  before_script: []
+  script:
+    - bash test-infrastructure/security-ci/build.sh
+    - python3 test-infrastructure/security-ci/run.py
+  artifacts:
+    when: always
+    paths: [artifacts/security-ci/evidence/]
+    reports:
+      junit: artifacts/security-ci/evidence/*.xml
+    expire_in: 14 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+backend_canonical_schema:
+  stage: integration
+  tags: [taskrite-isolated-docker]
+  resource_group: taskrite-isolated-docker
+  needs: [backend_unit_tests, secret_hygiene, secret_scan_gitleaks]
+  timeout: 45 minutes
+  before_script: []
+  script:
+    - bash test-infrastructure/security-ci/build.sh
+    - python3 test-infrastructure/security-ci/run.py --canonical --integration-only
+  artifacts:
+    when: always
+    paths: [artifacts/security-ci/evidence/]
+    reports:
+      junit: artifacts/security-ci/evidence/*.xml
+    expire_in: 14 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+
+# Opt-in Windows shell runner: requires pwsh, .NET 10 SDK, Node 20 and the frontend checkout.
+# This produces a package only; no job in this file deploys production.
+release_package:
+  stage: package
+  tags: [taskrite-release-windows]
+  needs:
+    - backend_integration_tests
+    - backend_migrator_offline
+    - backend_canonical_schema
+  before_script:
+    - dotnet --info
+    - |
+      $expectedSdk = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+      $actualSdk = dotnet --version
+      if ($LASTEXITCODE -ne 0 -or $actualSdk.Trim() -ne $expectedSdk) { throw "SDK mismatch" }
+    - node --version
+    - npm.cmd --version
+  script:
+    - pwsh -NoProfile -File scripts/ci-release-package.ps1
+  artifacts:
+    when: on_success
+    paths:
+      - artifacts/release/*.zip
+      - artifacts/release/*.sha256
+    expire_in: 30 days
+  rules:
+    - if: '$CI_COMMIT_TAG && $TASKRITE_WEB_PATH && $TASKRITE_RELEASE_RUNNER_READY == "true"'

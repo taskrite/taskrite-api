@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" />
+    <PackageReference Include="xunit" Version="2.8.1" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.1">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\TaskRite.Api.csproj" />
+    <ProjectReference Include="..\..\src\TaskRite.Api.Application\TaskRite.Api.Application.csproj" />
+    <ProjectReference Include="..\..\src\TaskRite.Api.Infrastructure\TaskRite.Api.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\TaskRite.DatabaseMigrator\TaskRite.DatabaseMigrator.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../TaskRite.Api.ApiPerformance/BenchmarkStatistics.cs" Link="Performance/BenchmarkStatistics.cs" />
+  </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Authorization/endpoint-review-baseline.json" /></ItemGroup>
+</Project>
+
+

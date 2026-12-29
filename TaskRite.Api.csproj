@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>taskrite-smartsqlquery-local</UserSecretsId>
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin\**;obj\**;artifacts\**;.vs\**;Backups\**;deploy\**;docs\**;sql\**;uploads\**;wwwroot\uploads\**;src\**;Tests\**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.66" />
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.84.2" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+    <!-- Pinned above the 10.0.2 that IdentityModel 8.19.2 brings in transitively: CVE-2026-128145 (GHSA-jhxf-6qff-p2jg),
+         fixed in 10.0.16. Drop this line once IdentityModel references a patched version itself. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
+    <PackageReference Include="RabbitMQ.Client" Version="6.8.1" />
+    <PackageReference Include="StackExchange.Redis" Version="2.8.16" />
+  </ItemGroup>
+    <ItemGroup>
+    <Compile Remove="Tests\**\*.cs" />
+    <None Remove="Tests\**\*" />
+    <Content Remove="Tests\**\*" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="src\TaskRite.Api.Application\TaskRite.Api.Application.csproj" />
+    <ProjectReference Include="src\TaskRite.Api.Infrastructure\TaskRite.Api.Infrastructure.csproj" />
+    <ProjectReference Include="src\TaskRite.DatabaseMigrator\TaskRite.DatabaseMigrator.csproj" />
+  </ItemGroup>
+    <ItemGroup>
+    <Compile Remove="src\**\*.cs" />
+    <None Remove="src\**\*" />
+    <Content Remove="src\**\*" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Remove="artifacts\**\*;.vs\**\*;Backups\**\*;deploy\**\*;docs\**\*;sql\**\*;uploads\**\*;wwwroot\uploads\**\*" />
+    <None Remove="artifacts\**\*;.vs\**\*;Backups\**\*;deploy\**\*;docs\**\*;sql\**\*;uploads\**\*;wwwroot\uploads\**\*" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="database\postgresql\migrations\*.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="database\postgresql\migrations\%(Filename)%(Extension)" />
+    <Content Include="database\migrations\*.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="database\migrations\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Run by hand, see database/optional. Not part of a deployment. -->
+    <Content Remove="database\optional\**\*" />
+    <None Remove="database\optional\**\*" />
+  </ItemGroup>
+</Project>
+
+
+
+

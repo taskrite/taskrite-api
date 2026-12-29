@@ -1,0 +1,62 @@
+# Local environment and runtime secrets
+.env
+.env.*
+!config/env.example
+!**/.env.example
+appsettings.Production.json
+secrets*
+credentials*
+*.pem
+*.pfx
+*.p12
+*.key
+id_rsa
+id_ed25519
+
+# IDE and local machine state
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Build and test output
+uploads/
+wwwroot/uploads/
+storage/
+data-protection-keys/
+.aspnet/
+Backups/
+bin/
+obj/
+**/bin/
+**/obj/
+TestResults/
+coverage/
+coverage.*
+*.trx
+
+# Generated release and diagnostic artifacts
+artifacts/
+BenchmarkDotNet.Artifacts/
+BundleArtifacts/
+*.bak
+*.backup
+*.zip
+*.sha256
+
+# VCS and scanner working state
+.git/
+.gitignore
+.gitattributes
+.scannerwork/
+security-lab/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.log

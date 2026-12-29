@@ -1,0 +1,117 @@
+# Runs TaskRite on this computer: a database, a mail catcher, the API and the web client.
+#
+#   docker compose up -d
+#
+# Then open http://localhost:3000. README.md explains the settings below and how to use a real mail server and domain.
+name: taskrite
+
+# "database" is the server. "prepare-database" gives the API its own login, points outgoing mail at the mail catcher
+# unless a mail server is already set, and applies the plan limits setting.
+include:
+  - path: deploy/compose/${TASKRITE_DATABASE:-sqlserver}/compose.yaml
+    project_directory: .
+
+x-api-image: &api-image
+  image: taskrite-api
+  build: .
+
+services:
+  # Creates the passwords and keys of this installation once. They stay in the "secrets" volume.
+  secrets:
+    <<: *api-image
+    user: root
+    entrypoint: ["bash", "/setup/create-secrets.sh"]
+    network_mode: none
+    environment:
+      DATABASE: ${TASKRITE_DATABASE:-sqlserver}
+    volumes:
+      - ./deploy/compose/create-secrets.sh:/setup/create-secrets.sh:ro
+      - secrets:/secrets
+      # Not used here. "docker compose down --volumes" only removes volumes that a service names, and it has to remove
+      # the data of a database used before as well: that data keeps the old passwords.
+      - sql-data:/unused/sql-data:ro
+      - postgres-data:/unused/postgres-data:ro
+
+  # Creates the database and its tables, and brings them up to date after an update.
+  migrate:
+    <<: *api-image
+    user: root # the only one who may read the administrator's password
+    entrypoint: ["bash", "-c", "set -a && . /secrets/migrate.env && exec dotnet /migrator/TaskRite.DatabaseMigrator.dll migrate --create-database"]
+    environment:
+      Database__Provider: ${TASKRITE_DATABASE:-sqlserver}
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      database:
+        condition: service_healthy
+
+  mail:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${TASKRITE_MAIL_PORT:-8025}:8025"
+
+  api:
+    <<: *api-image
+    restart: unless-stopped
+    entrypoint: ["bash", "-c", "set -a && . /secrets/keys.env && . /secrets/api.env && exec dotnet TaskRite.Api.dll"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # Set here and not in /secrets/api.env, so that Compose replaces the container when the database changes.
+      Database__Provider: ${TASKRITE_DATABASE:-sqlserver}
+      Deployment__Mode: ${TASKRITE_MODE:-SaaS}
+      Installation__TimeZone: ${TASKRITE_TIME_ZONE:-UTC}
+      App__Url: ${TASKRITE_URL:-http://localhost:3000}
+      App__FrontendBaseUrl: ${TASKRITE_URL:-http://localhost:3000}
+      FileStorage__RootPath: /data/files
+      DataProtection__KeyRingPath: /data/keys
+      # Only the web container can reach the API, so its headers are trusted and it decides which hosts are served.
+      AllowedHosts: "*"
+      ReverseProxy__TrustedNetworks__0: 10.0.0.0/8
+      ReverseProxy__TrustedNetworks__1: 172.16.0.0/12
+      ReverseProxy__TrustedNetworks__2: 192.168.0.0/16
+    volumes:
+      - api-data:/data
+      - secrets:/secrets:ro
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          head -n 1 <&3 | grep -q ' 200 '
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 20s
+    depends_on:
+      prepare-database:
+        condition: service_completed_successfully
+      mail:
+        condition: service_started
+
+  web:
+    image: taskrite-web
+    build:
+      # The TaskRite Web project: a folder next to this one, or the address of its Git repository.
+      context: ${TASKRITE_WEB_SOURCE:-../taskrite-web}
+      dockerfile: release/Dockerfile.production
+      args:
+        VITE_API_BASE_URL: same-origin
+        VITE_DEPLOYMENT_MODE: ${TASKRITE_MODE:-SaaS}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${TASKRITE_PORT:-3000}:80"
+    volumes:
+      - ./deploy/compose/api-proxy.conf:/etc/nginx/taskrite/api-proxy.conf:ro
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  secrets:
+  api-data:
+  sql-data:
+  postgres-data:
