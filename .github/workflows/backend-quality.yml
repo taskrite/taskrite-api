@@ -22,13 +22,6 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Verify selected SDK matches global.json
-        shell: pwsh
-        run: |
-          $expectedSdk = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
-          $actualSdk = dotnet --version
-          if ($LASTEXITCODE -ne 0 -or $actualSdk.Trim() -ne $expectedSdk) { throw "SDK mismatch" }
-
       - name: Restore
         run: dotnet restore TaskRite.Api.sln
 

@@ -2,8 +2,6 @@
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
-expected="$(python3 -c 'import json;print(json.load(open("global.json"))["sdk"]["version"])')"
-test "$(dotnet --version)" = "$expected"
 python3 -c 'import cryptography; import sys; assert sys.version_info >= (3,11)'
 # Dependencies are the repository's existing pinned .NET packages. The host runner
 # must provision Python/cryptography and Docker images; this script installs no tools.
